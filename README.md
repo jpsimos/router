@@ -10,19 +10,20 @@ Installed copy lives at `/opt/router`. This tree is the source of those files. T
 
 | File | Role |
 |---|---|
-| `service.py` | CLI. Parses `--start`, `--stop`, `--restart`, `--reload` and builds a `Router`. |
-| `router.py` | Creates the bridge, restores the firewall, generates and runs `dnsmasq` and `hostapd`. |
-| `helpers.py` | Config load, interface and address checks, `rfkill`, interface delete. Imported by `router.py`, `service.py`, and `wifi.py`. |
+| `service.py` | CLI. Parses `--start`, `--stop`, `--restart`, `--reload` (via argparse) and builds a `Router`. |
+| `router.py` | Creates the bridge, applies the firewall via `firewall-base.sh`, generates and runs `dnsmasq` and `hostapd`. |
+| `helpers.py` | Config load and validation, interface and address checks, `rfkill`, sanitization helpers. Imported by `router.py`, `service.py`, and `wifi.py`. |
 | `wifi.py` | Queries running `hostapd` instances through `hostapd_cli` (`stas`, `signals`, `monitor`). |
-| `config.json` | Interface map, DHCP instance, and AP instances. |
-| `router.service` | Oneshot unit. `RemainAfterExit=true`. |
-| `firewall.ipt` | Static `iptables-restore` ruleset. |
+| `wifi_gui.py` | GTK 4 sample GUI (resizable list + key-value panel). Currently uses placeholder data; intended for live station/signal viewing. |
+| `config.json` | Interface map, DHCP instance, AP instances, and `firewall` section. |
+| `router.service` | Oneshot unit. `RemainAfterExit=true`, `TimeoutStartSec=120`, `SyslogIdentifier=router`. |
+| `firewall-base.sh` | Scripted atomic `iptables-restore` baseline (replaces static `firewall.ipt`). WAN locked down, LAN limited, rate-limited logging. |
 | `dnsmasq-dhcp0.append` | Extra `dnsmasq` lines appended to the generated config. |
 | `hostapd-ap0.append` | Extra `hostapd` lines for `ap0` (`wlan0`). |
 | `hostapd-ap1.append` | Extra `hostapd` lines for `ap1` (`wlan1`). |
-| `hostapd-ap2.append` | Present in the tree; not referenced by `config.json`. |
 | `wifi-signal-monitor.service` | Simple service that runs `wifi.py ... signals`. |
-| `wifi-signal-monitor.timer` | Timer that activates the signal monitor service. |
+| `wifi-signal-monitor.timer` | Timer that activates the signal monitor service (binds to `router.service`). |
+| `.gitignore` | Ignores Python caches, runtime artifacts, secrets, and editor files. |
 
 Runtime files (`dnsmasq-*.conf`, `dnsmasq-*.pid`, `hostapd-*.conf`, `hostapd-*.pid`) are created in `/run/router` by `RuntimeDirectory=router` (`RuntimeDirectoryMode=0770`). `wifi.py` also points `hostapd_cli` at that directory (`-p /run/router`), so the hostapd append files need a control interface there.
 
@@ -36,18 +37,16 @@ Runtime files (`dnsmasq-*.conf`, `dnsmasq-*.pid`, `hostapd-*.conf`, `hostapd-*.p
 /opt/router/service.py --start --config /opt/router/config.json
 ```
 
-`Start()` order:
+Start order in `Router.Start()`:
 
-1. Bridge, unless `--no-bridges`. For each enabled `type: bridge` interface, delete it if it already exists, create it with the configured MAC, bring it down, enslave `type: lan` members (down, master, up, promisc on), bring the bridge up, set STP, and add the bridge address. Wi-Fi members are not enslaved here. `hostapd` joins them with `bridge=`. Then set `net.ipv4.ip_forward=1`. A failed `ip` or `sysctl` step raises and aborts start.
-2. Firewall. `iptables-restore /opt/router/firewall.ipt`. Not gated by the `--no-*` flags. Stop does not flush this ruleset.
-3. `dnsmasq`, unless `--no-dnsmasq` or the bridge step returned failure. Write `/run/router/dnsmasq-<name>.conf` (interface, router and DNS options, DHCP range, domain records, then the append file), test it with `dnsmasq --test`, and start `dnsmasq -g router` with a pid file.
-4. `hostapd`, unless `--no-hostapd` or the bridge or `dnsmasq` step returned failure. `rfkill unblock all` once, write `/run/router/hostapd-<name>.conf` (`interface`, `bridge`, then the append file), and start `hostapd -dd -K -t -B` with a pid file.
+1. Bridges. For each enabled `type: bridge` interface, delete it if it already exists, create it with the configured MAC, bring it down, enslave `type: lan` members (down, master, up, promisc on), bring the bridge up, set STP, and add the bridge address. Wi-Fi members are not enslaved here. `hostapd` joins them with `bridge=`. Then set `net.ipv4.ip_forward=1`.
+2. Firewall. Run the external script named in `config.json` (`firewall.external-script`, default `/opt/router/firewall-base.sh`). Applied atomically via `iptables-restore`. Stop does not flush the ruleset to ACCEPT.
+3. `dnsmasq`. Write `/run/router/dnsmasq-<name>.conf` (interface, router and DNS options, DHCP range, domain records, then the append file), test it with `dnsmasq --test`, and start `dnsmasq -g router` with a pid file.
+4. `hostapd`. `rfkill unblock` as needed, write `/run/router/hostapd-<name>.conf` (`interface`, `bridge`, then the append file), and start `hostapd` with a pid file.
 
-The WAN interface is listed in `config.json` and is not configured by this code. `helpers.LoadConfig` requires the named devices to exist and match `hwaddr`, and rejects a second `type: wan` interface.
+`ExecStop` kills `dnsmasq` and `hostapd` from their pid files, unlinks those pid and conf files, detaches LAN slaves, flushes and deletes the bridge, and sets `net.ipv4.ip_forward=0`. It does not flush the iptables ruleset to an open state.
 
-`ExecStop` kills `dnsmasq` and `hostapd` from their pid files, unlinks those pid and conf files, `rfkill block all` once per hostapd instance, detaches LAN slaves (down, nomaster, promisc off), flushes and deletes the bridge, and sets `net.ipv4.ip_forward=0`. It does not flush the iptables ruleset.
-
-`ExecReload` regenerates the dnsmasq and hostapd configs, then sends `SIGHUP` to each running `dnsmasq` from its pid file. The hostapd loop reads the generated conf file (variable not in scope), not the pid file, so that `SIGHUP` only goes out if the conf contents are numeric. The unit is `Type=oneshot`, so systemd does not supervise the child daemons after `service.py` exits.
+`ExecReload` re-applies the firewall, regenerates configs, and reloads/restarts the daemons as needed.
 
 ## Current config
 
@@ -57,7 +56,7 @@ The WAN interface is listed in `config.json` and is not configured by this code.
 
 `ap0` is `wlan0` on `br0`. `ap1` is `wlan1` on `br0`. Both use SSID `salt` and passphrase `pepper`. `ap0` is 2.4 GHz channel 11 (`hw_mode=g`, `HT40-`). `ap1` is 5 GHz channel 36 (`hw_mode=a`, VHT 80 MHz centered on 42). Control interface is `/run/router`.
 
-`firewall.ipt` defaults INPUT and FORWARD to DROP and OUTPUT to ACCEPT. It masquerades `192.168.1.0/24` out `wan0`, accepts DHCP and DNS on `br0`, accepts SSH, SMB, and a few other TCP ports from the LAN, and drops `192.168.1.2`, `192.168.1.3`, `192.168.1.4`, and `192.168.1.31` toward the WAN.
+`firewall-base.sh` (driven by the `firewall` section in `config.json`) defaults INPUT and FORWARD to DROP and OUTPUT to ACCEPT. WAN allows only ESTABLISHED/RELATED replies plus DHCP for NetworkManager. LAN clients may use DHCP + DNS and ping the router; other inbound is dropped. LAN→WAN forwarding is allowed and masqueraded. Unsolicited WAN traffic is rate-limited and logged with prefixes such as `WAN-DROP:`, `WAN-SCAN:`, etc. Optional flags exist for allowing LAN SSH and managing IPv6.
 
 ## Wi-Fi signal monitor
 
@@ -67,9 +66,9 @@ The WAN interface is listed in `config.json` and is not configured by this code.
 /opt/router/wifi.py --config /opt/router/config.json signals
 ```
 
-It prints a JSON list of STA signals (after polling each station) and exits. `wifi-signal-monitor.timer` starts it on boot (after 30 s) and then every 5 s. The timer description still refers to `router-periodic.service`.
+It prints a JSON list of STA signals (after polling each station) and exits. `wifi-signal-monitor.timer` activates after 7 s and then every 15 s. It binds to `router.service`. The timer description still refers to `router-periodic.service`.
 
-`wifi.py` also supports `stas` (full STA details) and `monitor` (continuous loop).
+`wifi.py` also supports `stas` (full STA details) and `monitor` (continuous loop). An optional `--interface` filter is available.
 
 ## Commands
 
@@ -80,7 +79,7 @@ service.py --restart --config /opt/router/config.json
 service.py --reload  --config /opt/router/config.json
 ```
 
-Optional flags: `--no-bridges` (`-B`), `--no-dnsmasq` (`-D`), `--no-hostapd` (`-H`). Default config path is `config.json` next to `service.py`.
+Default config path is `config.json` next to `service.py`. The old `--no-bridges` / `--no-dnsmasq` / `--no-hostapd` flags have been removed; control is via the config file and service commands.
 
 Station list from the running APs (`hostapd_cli -p /run/router`):
 

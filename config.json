@@ -73,4 +73,10 @@
 			"append" : "/opt/router/hostapd-ap1.append"
 		}
 	}
+	"firewall" : {
+		"enable" : true,
+		"wan-interface" : "wan0",
+		"bridge-interface" : "br0",
+		"external-script" : "/opt/router/firewall-base.sh"
+	}
 }

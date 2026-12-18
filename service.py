@@ -8,11 +8,10 @@
 
 import os
 import sys
-import json
-import subprocess
+import argparse
 import syslog
 import signal
-import time
+import shutil
 import traceback
 import helpers
 from router import Router
@@ -20,119 +19,91 @@ from router import Router
 # Globals
 receivedSigQuit = False
 
-# Code
-def Main():
-	exitValue = helpers.EXIT_SUCCESS
-	configFilePath = None
-	command = None
-	noBridges = None
-	noDnsmasq = None
-	noHostapd = None
-	routerInstance = None
-	
-	syslog.openlog(ident = 'router ' + os.path.basename(sys.argv[0]) + ': ', logoption=syslog.LOG_PID | syslog.LOG_PERROR, facility=syslog.LOG_LOCAL0)
-	signal.signal(signal.SIGQUIT, SignalHandler)
-	
-	try:
-		configFilePath, command, noBridges, noDnsmasq, noHostapd = ParseArguments()
-		routerInstance = Router(configFilePath, noBridges, noDnsmasq, noHostapd)
-
-	except Exception as initializationException:
-		exitValue = helpers.EXIT_FAIL
-		command = helpers.COMMAND_NONE
-		syslog.syslog(syslog.LOG_ERR, f'{__file__}:{sys._getframe().f_lineno} Initialization error: {initializationException}' + "\n" + traceback.format_exc())
-	
-	try:
-		if command == helpers.COMMAND_START:
-			routerInstance.Start()
-			
-		elif command == helpers.COMMAND_STOP:
-			routerInstance.Stop()
-			
-		elif command == helpers.COMMAND_RESTART:
-			routerInstance.Restart()
-			
-		elif command == helpers.COMMAND_RELOAD:
-			routerInstance.Reload()
-			
-		while not receivedSigQuit:
-			break
-			
-	except Exception as runtimeException:
-		exitValue = helpers.EXIT_FAIL
-		syslog.syslog(syslog.LOG_ERR, f'{__file__}:{sys._getframe().f_lineno} Command error: {runtimeException}' + "\n" + traceback.format_exc())
-
-	syslog.closelog()
-	
-	return exitValue
-	
 def SignalHandler(signum, frame):
+	global receivedSigQuit
 	if signum == signal.SIGQUIT:
 		receivedSigQuit = True
 		
-	print('Signal handler called with signal', signum)
-
-def PrintHelp(exitCode = None):
-	print('linux router service')
-	print(f'{sys.argv[0]} [options] args...')
-	print()
-	print(' --help           -h          Show this help message.')
-	print(' --config         -c          Use provided config file.')
-	print(' --stop           -S          Stop the router service.')
-	print(' --start          -s          Start the router service.')
-	print(' --restart        -r          Restart the router service.')
-	print(' --reload         -R          Reload the router service.')
-	print(' --no-dnsmasq     -D          Do not configure dnsmasq instance(s.)')
-	print(' --no-hostapd     -H          Do not configure hostapd instance(s.)')
-	print(' --no-bridge      -B          Do not configure bridge(s.)')
-	print()
-	print('Author Jacob A. Psimos')
-	
-	if exitCode is not None:
-		sys.exit(exitCode)
+	syslog.syslog(syslog.LOG_INFO, f'Signal handler called with signal {signum}')
 
 def ParseArguments():
-	configFile = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'config.json')
+	defaultConfig = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'config.json')
+	parser = argparse.ArgumentParser(
+		description = 'linux router service (Author Jacob A. Psimos)'
+	)
+	parser.add_argument(
+		'-c', '--config',
+		default = defaultConfig,
+		help = 'Use provided config file.'
+	)
+	cmdGroup = parser.add_mutually_exclusive_group(required = True)
+	cmdGroup.add_argument('-s', '--start', action = 'store_true', help = 'Start the router service.')
+	cmdGroup.add_argument('-S', '--stop', action = 'store_true', help = 'Stop the router service.')
+	cmdGroup.add_argument('-r', '--restart', action = 'store_true', help = 'Restart the router service.')
+	cmdGroup.add_argument('-R', '--reload', action = 'store_true', help = 'Reload the router service.')
+	
+	args = parser.parse_args()
+	
+	if args.start:
+		command = helpers.COMMAND_START
+	elif args.stop:
+		command = helpers.COMMAND_STOP
+	elif args.restart:
+		command = helpers.COMMAND_RESTART
+	elif args.reload:
+		command = helpers.COMMAND_RELOAD
+	else:
+		command = helpers.COMMAND_NONE
+		
+	return args.config, command
+
+def Main():
+	exitValue = helpers.EXIT_SUCCESS
+	configFilePath = None
 	command = helpers.COMMAND_NONE
-	noBridges = False
-	noDnsmasq = False
-	noHostapd = False
+	routerInstance = None
 	
-	if len(sys.argv) == 1:
-		PrintHelp(exitCode = 1)
+	syslog.openlog(
+		ident = 'router ' + os.path.basename(sys.argv[0]) + ': ',
+		logoption = syslog.LOG_PID | syslog.LOG_PERROR,
+		facility = syslog.LOG_LOCAL0
+	)
+	signal.signal(signal.SIGQUIT, SignalHandler)
 	
-	for argi in range(1, len(sys.argv)):
-		arg = sys.argv[argi]
-		nextArg = sys.argv[argi + 1] if argi + 1 < len(sys.argv) else None
+	try:
+		configFilePath, command = ParseArguments()
+		routerInstance = Router(configFilePath)
+		
+		if not os.path.isdir('/run/router'):
+			os.mkdir('/run/router', mode = 0o0770)
+		shutil.chown('/run/router', group = 'router')
+		os.chmod('/run/router', 0o0770)
+		
+	except Exception as initializationException:
+		exitValue = helpers.EXIT_FAIL
+		command = helpers.COMMAND_NONE
+		syslog.syslog(syslog.LOG_ERR, f'{__file__}:{sys._getframe().f_lineno} Initialization error: {initializationException}\n{traceback.format_exc()}')
+	
+	try:
+		ok = True
+		if command == helpers.COMMAND_START:
+			ok = routerInstance.Start()
+		elif command == helpers.COMMAND_STOP:
+			ok = routerInstance.Stop()
+		elif command == helpers.COMMAND_RESTART:
+			ok = routerInstance.Restart()
+		elif command == helpers.COMMAND_RELOAD:
+			ok = routerInstance.Reload()
+			
+		if not ok:
+			exitValue = helpers.EXIT_FAIL
+			
+	except Exception as runtimeException:
+		exitValue = helpers.EXIT_FAIL
+		syslog.syslog(syslog.LOG_ERR, f'{__file__}:{sys._getframe().f_lineno} Command error: {runtimeException}\n{traceback.format_exc()}')
 
-		if arg == '--help' or arg == '-h':
-			PrintHelp(exitCode = 0)
-
-		elif arg == '--config' or arg == '-c':
-			configFile = nextArg
-			
-		elif arg == '--stop' or arg == '-S':
-			command = helpers.COMMAND_STOP
-			
-		elif arg == '--start' or arg == '-s':
-			command = helpers.COMMAND_START
-			
-		elif arg == '--restart' or arg == '-r':
-			command = helpers.COMMAND_RESTART
-			
-		elif arg == '--reload' or arg == '-R':
-			command = helpers.COMMAND_RELOAD
-			
-		elif arg == '--no-bridges' or arg == '-B':
-			noBridges = True
-			
-		elif arg == '--no-dnsmasq' or arg == '-D':
-			noDnsmasq = True
-			
-		elif arg == '--no-hostapd' or arg == '-H':
-			noHostapd = True
-
-	return configFile, command, noBridges, noDnsmasq, noHostapd
+	syslog.closelog()
+	return exitValue
 
 if __name__ == '__main__':
 	sys.exit(Main())

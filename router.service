@@ -8,6 +8,8 @@ Wants=network-online.target
 Conflicts=wpa_supplicant.service hostapd.service
 
 [Service]
+Type=oneshot
+RemainAfterExit=true
 User=root
 Group=router
 #NoNewPrivileges=true
@@ -16,8 +18,10 @@ RuntimeDirectoryMode=0770
 ExecStart=/opt/router/service.py --start --config /opt/router/config.json
 ExecStop=/opt/router/service.py --stop --config /opt/router/config.json
 ExecReload=/opt/router/service.py --reload --config /opt/router/config.json
-Type=oneshot
-RemainAfterExit=true
+TimeoutStartSec=120
+TimeoutStopSec=30
+KillMode=control-group
+SyslogIdentifier=router
 
 [Install]
 WantedBy=multi-user.target

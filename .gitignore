@@ -1,0 +1,37 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments & packaging
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# Runtime state, PIDs, sockets, leases, and logs (if ever generated in-repo)
+*.pid
+*.sock
+*.leases
+*.log
+*.tmp
+
+# Secrets / local router overrides (uncomment config.json if it holds live Wi-Fi PSKs)
+# config.json
+*.local.json
+*.psk
+*.key
+.env
+
+# Editor & OS files
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+.DS_Store

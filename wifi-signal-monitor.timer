@@ -1,15 +1,16 @@
 # Author Jacob A. Psimos
 
 [Unit]
-Description=Run router-periodic.service every 5 seconds.
+Description=Run router-periodic.service on an interval.
+# Start and stop together with router.service, never start the router.
+BindsTo=router.service
 After=router.service
-Requires=router.service
 
 [Timer]
-OnBootSec=30s
-OnUnitActiveSec=5s
+OnActiveSec=7s
+OnUnitActiveSec=15s
 AccuracySec=1s
-Persistent=true
+Unit=wifi-signal-monitor.service
 
 [Install]
-WantedBy=timers.target
+WantedBy=router.service
