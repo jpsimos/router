@@ -8,9 +8,10 @@ After=router.service
 
 [Service]
 Type=simple
-User=root
+User=nobody
 Group=router
 #NoNewPrivileges=true
-ExecStart=/opt/router/wifi.py --config /opt/router/config.json signals
+#ExecStart=/opt/router/wifi.py --config /opt/router/config.json signals
+ExecStart=/usr/bin/flock -n -E 0 /run/router/wifi-gui.lock /opt/router/wifi.py --config /opt/router/config.json signals
 TimeoutStartSec=30
 SyslogIdentifier=wifi-signal-monitor

@@ -14,7 +14,7 @@ Installed copy lives at `/opt/router`. This tree is the source of those files. T
 | `router.py` | Creates the bridge, applies the firewall via `firewall-base.sh`, generates and runs `dnsmasq` and `hostapd`. |
 | `helpers.py` | Config load and validation, interface and address checks, `rfkill`, sanitization helpers. Imported by `router.py`, `service.py`, and `wifi.py`. |
 | `wifi.py` | Queries running `hostapd` instances through `hostapd_cli` (`stas`, `signals`, `monitor`). |
-| `wifi_gui.py` | GTK 4 sample GUI (resizable list + key-value panel). Currently uses placeholder data; intended for live station/signal viewing. |
+| `wifi_gui.py` | GTK 4 GUI (resizable list + key-value panel). Shows connect stations. A graphical front-end for wifi.py |
 | `config.json` | Interface map, DHCP instance, AP instances, and `firewall` section. |
 | `router.service` | Oneshot unit. `RemainAfterExit=true`, `TimeoutStartSec=120`, `SyslogIdentifier=router`. |
 | `firewall-base.sh` | Scripted atomic `iptables-restore` baseline (replaces static `firewall.ipt`). WAN locked down, LAN limited, rate-limited logging. |
@@ -87,6 +87,7 @@ Station list from the running APs (`hostapd_cli -p /run/router`):
 wifi.py --config /opt/router/config.json stas
 wifi.py --config /opt/router/config.json signals
 wifi.py --config /opt/router/config.json monitor
+wifi_gui.py
 ```
 
 systemd:

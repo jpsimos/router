@@ -32,9 +32,10 @@ class Router:
 		return okHostapd and okDnsmasq and okBridges and okFirewalls
 		
 	def Start(self):
-		# Apply firewall FIRST (firewall-base.sh matches interfaces by name) so
-		# ip_forward and client daemons never run without WAN protection.
 		try:
+			for ifName, ifCfg in self.m_config.get('interfaces', {}).items():
+				helpers.RemoveInterfaceAltnames(ifName)
+
 			if not self.SetupBridges():
 				raise Exception('SetupBridges failed')
 			
@@ -264,7 +265,7 @@ class Router:
 			if not hadError and not helpers.SetBridgeSTP(bridgeInterfaceName, enableStp = bridgeStp):
 				hadError = True
 				exceptionMessage += f'{__file__}:{sys._getframe().f_lineno} error setting bridge stp on {bridgeInterfaceName}\n'
-				
+			
 			if not hadError and not helpers.SetIPv4Forwarding(enableForwarding = True):
 				hadError = True
 				exceptionMessage += f'{__file__}:{sys._getframe().f_lineno} error setting ipv4 forwarding\n'

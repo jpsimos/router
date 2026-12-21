@@ -295,28 +295,40 @@ def SanitizeIptablesChainName(chainName: str) -> str:
 	
 '''
 	Determines if an IPv4 address is valid (e.g. 1.2.3.4, octets 0-255).
+	If allowRange is True, addresses like 1.2.3.4/24 are valid.
 	Returns: <isValid: bool>
 '''
-def IsValidIpAddress(ipAddress : str) -> bool:
-	if not isinstance(ipAddress, str):
-		return False
+def IsValidIpAddress(ipAddress : str, allowRange : bool = False) -> bool:
+	ipAddress = ipAddress.strip()
+	
 	try:
-		ipaddress.IPv4Address(ipAddress.strip())
+		ipaddress.IPv4Address(ipAddress)
 		return True
 	except ValueError:
-		return False
+		pass
+		
+	if allowRange:
+		try:
+			ipaddress.ip_network(ipAddress, strict = False)
+			return True
+		except ValueError:
+			pass
+		
+	return False
 	
 '''
 	Sanitizes an IPv4 address.
 	Returns: <ipAddress: str> or None if error
 '''
 def SanitizeIpAddress(ipAddress : str) -> str:
-	if not isinstance(ipAddress, str):
-		return None
+	ipAddress = ipAddress.strip()
+	
 	try:
-		return str(ipaddress.IPv4Address(ipAddress.strip()))
+		return str(ipaddress.IPv4Address(ipAddress))
 	except ValueError:
-		return None
+		pass
+		
+	return None
 	
 '''
 	Determines if a HW address is valid (e.g. 11:22:33:44:55:66.)
